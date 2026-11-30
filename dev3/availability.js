@@ -158,6 +158,18 @@ function updateActionButtons() {
             : 'Save Changes';
 }
 
+function updateConflictState() {
+    hasConflicts =
+        Array.from(
+            pendingChanges.values()
+        ).some(
+            change =>
+                change.conflict === true
+        );
+
+    updateActionButtons();
+}
+
 function preserveEditorState() {
     const changes =
         Array.from(
@@ -168,7 +180,9 @@ function preserveEditorState() {
                 originalStatus:
                     change.originalStatus,
                 status:
-                    change.status
+                    change.status,
+                conflict:
+                    change.conflict === true
             })
         );
 
@@ -176,7 +190,6 @@ function preserveEditorState() {
         currentAnchor,
         initialDisplayYear,
         initialDisplayMonth,
-        hasConflicts,
         pendingChanges: changes
     };
 
@@ -226,9 +239,6 @@ function restoreEditorState() {
                 editorState.initialDisplayMonth;
         }
 
-        hasConflicts =
-            editorState.hasConflicts === true;
-
         for (
             const change of
             editorState.pendingChanges
@@ -253,10 +263,14 @@ function restoreEditorState() {
                     originalStatus:
                         change.originalStatus,
                     status:
-                        change.status
+                        change.status,
+                    conflict:
+                        change.conflict === true
                 }
             );
         }
+
+        updateConflictState();
 
         return (
             typeof editorState.currentAnchor ===
@@ -536,21 +550,30 @@ function updatePendingChange(
             availabilityId
         );
 
-        updateActionButtons();
+        updateConflictState();
 
         return;
     }
+
+    const existingChange =
+        pendingChanges.get(
+            availabilityId
+        );
 
     pendingChanges.set(
         availabilityId,
         {
             originalStatus,
-            status: newStatus
+            status: newStatus,
+            conflict:
+                existingChange
+                    ? existingChange.conflict === true
+                    : false
         }
     );
-    updateActionButtons();
-}
 
+    updateConflictState();
+}
 
 /*
  * Overlay pending local edits onto rows freshly returned
@@ -596,6 +619,60 @@ function buildSavePayload() {
 }
 
 /*
+ * Build a user-facing description of availability conflicts.
+ */
+function getConflictMessage(
+    conflicts,
+    updatedCount
+) {
+    const conflictDescriptions =
+        conflicts.map(
+            conflict => {
+                const originalPresentation =
+                    getStatusPresentation(
+                        conflict.original_status
+                    );
+
+                const currentPresentation =
+                    getStatusPresentation(
+                        conflict.current_status
+                    );
+
+                const requestedPresentation =
+                    getStatusPresentation(
+                        conflict.requested_status
+                    );
+
+                return (
+                    `Week ${conflict.iso_week} ` +
+                    `(${conflict.iso_year}) changed from ` +
+                    `${originalPresentation.label} to ` +
+                    `${currentPresentation.label}. ` +
+                    `Your proposed value is ` +
+                    `${requestedPresentation.label}.`
+                );
+            }
+        );
+
+    const savedMessage =
+        updatedCount > 0
+            ? (
+                `${updatedCount} other ` +
+                `${updatedCount === 1
+                    ? 'change was'
+                    : 'changes were'} saved. `
+            )
+            : '';
+
+    return (
+        savedMessage +
+        conflictDescriptions.join(' ') +
+        ' Review the conflict, then choose ' +
+        'Override Changes or Cancel Changes.'
+    );
+}
+
+/*
  * Create one week card from one availability database row.
  */
 function createWeekRow(week) {
@@ -623,6 +700,21 @@ function createWeekRow(week) {
     weekRow.dataset.status =
         week.status;
 
+    const pendingChange =
+        pendingChanges.get(
+            week.id
+        );
+
+    const conflicted =
+        pendingChange
+            ? pendingChange.conflict === true
+            : false;
+
+    weekRow.dataset.conflict =
+        conflicted
+            ? 'true'
+            : 'false';
+
     const historical =
         isHistoricalWeek(week);
 
@@ -633,7 +725,9 @@ function createWeekRow(week) {
         historical;
 
     weekRow.className =
-        `week-row ${cssClass}`;
+        conflicted
+            ? `week-row ${cssClass} is-conflict`
+            : `week-row ${cssClass}`;
 
     const heading = document.createElement('div');
     heading.className = 'week-heading';
@@ -703,8 +797,25 @@ function createWeekRow(week) {
                 weekRow.dataset.status =
                     nextStatus;
 
+                const updatedChange =
+                    pendingChanges.get(
+                        week.id
+                    );
+
+                const currentConflict =
+                    updatedChange
+                        ? updatedChange.conflict === true
+                        : false;
+
+                weekRow.dataset.conflict =
+                    currentConflict
+                        ? 'true'
+                        : 'false';
+
                 weekRow.className =
-                    `week-row ${nextPresentation.cssClass}`;
+                    currentConflict
+                        ? `week-row ${nextPresentation.cssClass} is-conflict`
+                        : `week-row ${nextPresentation.cssClass}`;
 
                 status.textContent =
                     nextPresentation.label;
@@ -969,9 +1080,8 @@ cancelChangesButton.addEventListener(
         }
 
         clearAvailabilityStatus();
-        hasConflicts = false;
         pendingChanges.clear();
-        updateActionButtons();
+        updateConflictState();
 
         try {
             await loadAvailability(
@@ -1039,17 +1149,6 @@ saveChangesButton.addEventListener(
             const result =
                 await response.json();
 
-            if (response.status === 409) {
-                showAvailabilityStatus(
-                    'Unable to save. Availability changed after this page was loaded. Your proposed changes have been preserved.',
-                    'error'
-                );
-
-                updateActionButtons();
-
-                return;
-            }
-
             if (!response.ok) {
                 throw new Error(
                     result.error ||
@@ -1063,12 +1162,83 @@ saveChangesButton.addEventListener(
                 );
             }
 
-            pendingChanges.clear();
-            updateActionButtons();
+            const conflicts =
+                Array.isArray(
+                    result.conflicts
+                )
+                    ? result.conflicts
+                    : [];
+
+            const conflictIds =
+                new Set(
+                    conflicts.map(
+                        conflict =>
+                            conflict.id
+                    )
+                );
+
+            /*
+             * Remove changes that were successfully committed.
+             * Leave conflicting proposals in the local buffer.
+             */
+            for (
+                const change of
+                payload.changes
+            ) {
+                if (
+                    !conflictIds.has(
+                        change.id
+                    )
+                ) {
+                    pendingChanges.delete(
+                        change.id
+                    );
+                }
+            }
+
+            /*
+             * For each conflict, the current database value
+             * becomes the new concurrency baseline.
+             *
+             * The user's proposed status remains unchanged.
+             */
+            for (
+                const conflict of
+                conflicts
+            ) {
+                const pending =
+                    pendingChanges.get(
+                        conflict.id
+                    );
+
+                if (!pending) {
+                    continue;
+                }
+
+                pending.originalStatus =
+                    conflict.current_status;
+
+                pending.conflict =
+                    true;
+            }
+
+            updateConflictState();
 
             await loadAvailability(
                 currentAnchor
             );
+
+            if (conflicts.length > 0) {
+                showAvailabilityStatus(
+                    getConflictMessage(
+                        conflicts,
+                        result.updated
+                    ),
+                    'error'
+                );
+
+                return;
+            }
 
             showAvailabilityStatus(
                 'Availability changes saved.',

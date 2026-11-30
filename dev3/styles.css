@@ -291,6 +291,24 @@ button.week-row:focus-visible {
   outline-offset: 2px;
 }
 
+button.week-row.is-conflict {
+  border-color: #b45309;
+  outline: 3px solid #f59e0b;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.18);
+}
+
+button.week-row.is-conflict::after {
+  content: "Conflict - review before override";
+  display: block;
+  margin-top: 0.45rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid currentColor;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-align: center;
+}
+
 button.week-row:disabled {
   cursor: default;
   opacity: 1;
