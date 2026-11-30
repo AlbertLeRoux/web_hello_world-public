@@ -11,9 +11,18 @@ const STATUS_CYCLE = [
     'unavailable'
 ];
 
+const EDITOR_STATE_STORAGE_KEY =
+    'coregxp_availability_editor_state';
+
 const availabilityGrid = document.getElementById('availabilityGrid');
 const previousButton = document.getElementById('previousMonth');
 const nextButton = document.getElementById('nextMonth');
+const extendAvailabilityButton = document.getElementById('extendAvailability');
+
+const cancelChangesButton = document.getElementById('cancelChanges');
+const saveChangesButton = document.getElementById('saveChanges');
+
+const availabilityStatus = document.getElementById('availabilityStatus');
 
 const authenticationRequired =
     document.getElementById(
@@ -34,6 +43,54 @@ function showAuthenticationRequired() {
 function showAvailabilityAdmin() {
     authenticationRequired.hidden = true;
     availabilityAdmin.hidden = false;
+}
+
+function clearAvailabilityStatus() {
+    if (availabilityStatusTimer) {
+        clearTimeout(
+            availabilityStatusTimer
+        );
+
+        availabilityStatusTimer = null;
+    }
+
+    availabilityStatus.textContent = '';
+
+    availabilityStatus.className =
+        'availability-status';
+
+    availabilityStatus.hidden =
+        true;
+}
+
+function showAvailabilityStatus(
+    message,
+    type = 'info'
+) {
+    if (availabilityStatusTimer) {
+        clearTimeout(
+            availabilityStatusTimer
+        );
+
+        availabilityStatusTimer = null;
+    }
+
+    availabilityStatus.textContent =
+        message;
+
+    availabilityStatus.className =
+        `availability-status is-${type}`;
+
+    availabilityStatus.hidden =
+        false;
+
+    if (type === 'success') {
+        availabilityStatusTimer =
+            setTimeout(
+                clearAvailabilityStatus,
+                1000
+            );
+    }
 }
 
 async function checkAdminSession() {
@@ -76,9 +133,160 @@ async function checkAdminSession() {
     }
 }
 
+const pendingChanges = new Map();
+
 let currentRows = [];
 let initialDisplayYear = null;
 let initialDisplayMonth = null;
+let currentAnchor = null;
+let availabilityStatusTimer = null;
+let hasConflicts = false;
+
+function updateActionButtons() {
+    const hasPendingChanges =
+        pendingChanges.size > 0;
+
+    cancelChangesButton.disabled =
+        !hasPendingChanges;
+
+    saveChangesButton.disabled =
+        !hasPendingChanges;
+
+    saveChangesButton.textContent =
+        hasConflicts
+            ? 'Override Changes'
+            : 'Save Changes';
+}
+
+function preserveEditorState() {
+    const changes =
+        Array.from(
+            pendingChanges.entries()
+        ).map(
+            ([id, change]) => ({
+                id,
+                originalStatus:
+                    change.originalStatus,
+                status:
+                    change.status
+            })
+        );
+
+    const editorState = {
+        currentAnchor,
+        initialDisplayYear,
+        initialDisplayMonth,
+        hasConflicts,
+        pendingChanges: changes
+    };
+
+    sessionStorage.setItem(
+        EDITOR_STATE_STORAGE_KEY,
+        JSON.stringify(editorState)
+    );
+}
+
+function restoreEditorState() {
+    const storedState =
+        sessionStorage.getItem(
+            EDITOR_STATE_STORAGE_KEY
+        );
+
+    if (!storedState) {
+        return null;
+    }
+
+    try {
+        const editorState =
+            JSON.parse(
+                storedState
+            );
+
+        if (
+            !editorState ||
+            !Array.isArray(
+                editorState.pendingChanges
+            )
+        ) {
+            return null;
+        }
+
+        if (
+            Number.isInteger(
+                editorState.initialDisplayYear
+            ) &&
+            Number.isInteger(
+                editorState.initialDisplayMonth
+            )
+        ) {
+            initialDisplayYear =
+                editorState.initialDisplayYear;
+
+            initialDisplayMonth =
+                editorState.initialDisplayMonth;
+        }
+
+        hasConflicts =
+            editorState.hasConflicts === true;
+
+        for (
+            const change of
+            editorState.pendingChanges
+        ) {
+            if (
+                !Number.isInteger(
+                    change.id
+                ) ||
+                !STATUS_CYCLE.includes(
+                    change.originalStatus
+                ) ||
+                !STATUS_CYCLE.includes(
+                    change.status
+                )
+            ) {
+                continue;
+            }
+
+            pendingChanges.set(
+                change.id,
+                {
+                    originalStatus:
+                        change.originalStatus,
+                    status:
+                        change.status
+                }
+            );
+        }
+
+        return (
+            typeof editorState.currentAnchor ===
+                'string'
+                ? editorState.currentAnchor
+                : null
+        );
+
+    } catch (err) {
+        console.error(
+            'Unable to restore availability editor state:',
+            err
+        );
+
+        return null;
+
+    } finally {
+        sessionStorage.removeItem(
+            EDITOR_STATE_STORAGE_KEY
+        );
+    }
+}
+
+function redirectToAuthentication() {
+    preserveEditorState();
+
+    window.location.assign(
+        '/admin/?return=/dev3/'
+    );
+}
 
 /*
  * Return today's local calendar date in YYYY-MM-DD format.
@@ -202,6 +410,26 @@ function hasFullDisplayWindow(rows) {
 }
 
 /*
+ * Update controls at the forward edge of the generated
+ * availability horizon.
+ */
+function updateForwardControls() {
+    const hasFullWindow =
+        hasFullDisplayWindow(
+            currentRows
+        );
+
+    nextButton.hidden =
+        !hasFullWindow;
+
+    nextButton.disabled =
+        !hasFullWindow;
+
+    extendAvailabilityButton.hidden =
+        hasFullWindow;
+}
+
+/*
  * Convert a database month/year into the month-card heading.
  *
  * Database:
@@ -293,6 +521,81 @@ function getNextStatus(currentStatus) {
 }
 
 /*
+ * Record the locally edited status for one availability row.
+ *
+ * If the edited value returns to the original database value,
+ * there is no longer a pending change.
+ */
+function updatePendingChange(
+    availabilityId,
+    originalStatus,
+    newStatus
+) {
+    if (newStatus === originalStatus) {
+        pendingChanges.delete(
+            availabilityId
+        );
+
+        updateActionButtons();
+
+        return;
+    }
+
+    pendingChanges.set(
+        availabilityId,
+        {
+            originalStatus,
+            status: newStatus
+        }
+    );
+    updateActionButtons();
+}
+
+
+/*
+ * Overlay pending local edits onto rows freshly returned
+ * by the availability API.
+ */
+function applyPendingChanges(rows) {
+    for (const row of rows) {
+        const pending =
+            pendingChanges.get(
+                row.id
+            );
+
+        if (pending) {
+            row.status =
+                pending.status;
+        }
+    }
+
+    return rows;
+}
+
+/*
+ * Build the proposed availability update payload from the
+ * current local edit buffer.
+ */
+function buildSavePayload() {
+    const changes =
+        Array.from(
+            pendingChanges.entries()
+        ).map(
+            ([id, change]) => ({
+                id,
+                original_status:
+                    change.originalStatus,
+                status:
+                    change.status
+            })
+        );
+
+    return {
+        changes
+    };
+}
+
+/*
  * Create one week card from one availability database row.
  */
 function createWeekRow(week) {
@@ -369,6 +672,16 @@ function createWeekRow(week) {
         weekRow.addEventListener(
             'click',
             () => {
+                const existingChange =
+                    pendingChanges.get(
+                        week.id
+                    );
+
+                const originalStatus =
+                    existingChange
+                        ? existingChange.originalStatus
+                        : week.status;
+
                 const nextStatus =
                     getNextStatus(
                         week.status
@@ -377,6 +690,11 @@ function createWeekRow(week) {
                 week.status =
                     nextStatus;
 
+                updatePendingChange(
+                    week.id,
+                    originalStatus,
+                    nextStatus
+                );
                 const nextPresentation =
                     getStatusPresentation(
                         nextStatus
@@ -457,6 +775,7 @@ function renderAvailability(rows) {
  * Request the initial availability window from the API.
  */
 async function loadAvailability(anchor) {
+    currentAnchor = anchor;
 
     const params = new URLSearchParams({
         personnel: PERSONNEL_CODE,
@@ -474,9 +793,15 @@ async function loadAvailability(anchor) {
         );
     }
 
-    const rows = await response.json();
+    const rows =
+        await response.json();
 
-    currentRows = rows;
+    applyPendingChanges(
+        rows
+    );
+
+    currentRows =
+        rows;
 
     if (
         initialDisplayYear === null &&
@@ -496,9 +821,7 @@ async function loadAvailability(anchor) {
     renderAvailability(rows);
     updatePreviousButton();
 
-    nextButton.disabled =
-        !hasFullDisplayWindow(currentRows);
-
+    updateForwardControls();
 }
 
 /*
@@ -564,6 +887,210 @@ previousButton.addEventListener('click', () => {
     });
 });
 
+extendAvailabilityButton.addEventListener(
+    'click',
+    async () => {
+        if (!currentAnchor) {
+            return;
+        }
+
+        extendAvailabilityButton.disabled =
+            true;
+
+        try {
+            const response =
+                await fetch(
+                    '/api/admin/availability/extend',
+                    {
+                        method: 'POST',
+                        credentials: 'same-origin',
+
+                        headers: {
+                            'Content-Type':
+                                'application/json'
+                        },
+
+                        body: JSON.stringify({
+                            personnel:
+                                PERSONNEL_CODE,
+
+                            activity:
+                                ACTIVITY_TYPE
+
+                        })
+                    }
+                );
+
+            if (response.status === 401) {
+                redirectToAuthentication();
+
+                return;
+            }
+
+            if (!response.ok) {
+                throw new Error(
+                    `Availability extension failed: ${response.status}`
+                );
+            }
+
+            const result =
+                await response.json();
+
+            if (!result.extended) {
+                throw new Error(
+                    'Availability extension was not confirmed'
+                );
+            }
+
+            await loadAvailability(
+                currentAnchor
+            );
+
+        } catch (err) {
+            console.error(
+                'Unable to extend availability:',
+                err
+            );
+
+            extendAvailabilityButton.disabled =
+                false;
+        }
+    }
+);
+
+cancelChangesButton.addEventListener(
+    'click',
+    async () => {
+        if (
+            pendingChanges.size === 0 ||
+            !currentAnchor
+        ) {
+            return;
+        }
+
+        clearAvailabilityStatus();
+        hasConflicts = false;
+        pendingChanges.clear();
+        updateActionButtons();
+
+        try {
+            await loadAvailability(
+                currentAnchor
+            );
+        } catch (err) {
+            console.error(
+                'Unable to restore availability:',
+                err
+            );
+        }
+    }
+);
+
+saveChangesButton.addEventListener(
+    'click',
+    async () => {
+        if (
+            pendingChanges.size === 0 ||
+            !currentAnchor
+        ) {
+            return;
+        }
+
+        const payload =
+            buildSavePayload();
+
+        saveChangesButton.disabled =
+            true;
+
+        cancelChangesButton.disabled =
+            true;
+
+        showAvailabilityStatus(
+            'Saving availability changes...',
+            'info'
+        );
+
+        try {
+            const response =
+                await fetch(
+                    '/api/admin/availability/save',
+                    {
+                        method: 'POST',
+                        credentials: 'same-origin',
+
+                        headers: {
+                            'Content-Type':
+                                'application/json'
+                        },
+
+                        body:
+                            JSON.stringify(
+                                payload
+                            )
+                    }
+                );
+
+            if (response.status === 401) {
+                clearAvailabilityStatus();
+                redirectToAuthentication();
+                return;
+            }
+
+            const result =
+                await response.json();
+
+            if (response.status === 409) {
+                showAvailabilityStatus(
+                    'Unable to save. Availability changed after this page was loaded. Your proposed changes have been preserved.',
+                    'error'
+                );
+
+                updateActionButtons();
+
+                return;
+            }
+
+            if (!response.ok) {
+                throw new Error(
+                    result.error ||
+                    `Availability save failed: ${response.status}`
+                );
+            }
+
+            if (!result.saved) {
+                throw new Error(
+                    'Availability save was not confirmed'
+                );
+            }
+
+            pendingChanges.clear();
+            updateActionButtons();
+
+            await loadAvailability(
+                currentAnchor
+            );
+
+            showAvailabilityStatus(
+                'Availability changes saved.',
+                'success'
+            );
+
+        } catch (err) {
+            console.error(
+                'Unable to save availability:',
+                err
+            );
+
+            showAvailabilityStatus(
+                'Unable to save availability changes. Your changes have been preserved.',
+                'error'
+            );
+            updateActionButtons();
+        }
+    }
+);
+
+
 /*
  * Initial administrator page load.
  *
@@ -571,22 +1098,30 @@ previousButton.addEventListener('click', () => {
  * that the browser has an active administrator session.
  */
 async function initializeAdminAvailability() {
+    updateActionButtons();
+
     const authenticated =
         await checkAdminSession();
 
     if (!authenticated) {
-       return;
+        return;
     }
 
+    const restoredAnchor =
+        restoreEditorState();
+
+    updateActionButtons();
+
     try {
-       await loadAvailability(
-           getTodayAnchor()
+        await loadAvailability(
+            restoredAnchor ||
+            getTodayAnchor()
         );
-   } catch (err) {
+    } catch (err) {
         console.error(
             'Unable to load availability:',
             err
-       );
+        );
     }
 }
 
