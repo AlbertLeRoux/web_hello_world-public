@@ -1,3 +1,7 @@
+const ALLOWED_RETURN_PATHS = [
+    '/dev3/'
+];
+
 const authenticationForm =
     document.getElementById('authenticationForm');
 
@@ -16,6 +20,41 @@ const authenticatedContent =
 const authenticatedName =
     document.getElementById('authenticatedName');
 
+function getReturnPath() {
+    const params =
+        new URLSearchParams(
+            window.location.search
+        );
+
+    const returnPath =
+        params.get('return');
+
+    if (
+        returnPath &&
+        ALLOWED_RETURN_PATHS.includes(
+            returnPath
+        )
+    ) {
+        return returnPath;
+    }
+
+    return null;
+}
+
+function redirectAfterAuthentication() {
+    const returnPath =
+        getReturnPath();
+
+    if (!returnPath) {
+        return false;
+    }
+
+    window.location.assign(
+        returnPath
+    );
+
+    return true;
+}
 
 function showStatus(message, type = '') {
     authenticationStatus.textContent = message;
@@ -93,10 +132,15 @@ async function checkExistingSession() {
             response.ok &&
             session.authenticated
         ) {
+            if (
+                redirectAfterAuthentication()
+            ) {
+                return;
+            }
+
             showAuthenticatedState(
                 session
             );
-
             return;
         }
 
@@ -232,9 +276,16 @@ authenticationForm.addEventListener(
                 );
             }
 
+            if (
+                redirectAfterAuthentication()
+            ) {
+                return;
+            }
+
             showAuthenticatedState(
                 verification
             );
+
             showStatus(
                 'Passkey authentication successful.',
                 'success'

@@ -2,12 +2,12 @@
 // These will eventually come from the personnel and activity APIs.
 const PERSONNEL_CODE = 'CGXP001';
 const ACTIVITY_TYPE = 'audit';
+const DISPLAY_MONTHS = 3;
 
 const availabilityGrid = document.getElementById('availabilityGrid');
 const previousButton = document.getElementById('previousMonth');
 const nextButton = document.getElementById('nextMonth');
 
-const DISPLAY_MONTHS = 3;
 
 let currentRows = [];
 let initialDisplayYear = null;
