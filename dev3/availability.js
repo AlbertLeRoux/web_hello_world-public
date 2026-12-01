@@ -19,6 +19,8 @@ const previousButton = document.getElementById('previousMonth');
 const nextButton = document.getElementById('nextMonth');
 const extendAvailabilityButton = document.getElementById('extendAvailability');
 
+const signOutButton = document.getElementById('signOutButton');
+
 const cancelChangesButton = document.getElementById('cancelChanges');
 const saveChangesButton = document.getElementById('saveChanges');
 
@@ -1065,6 +1067,86 @@ extendAvailabilityButton.addEventListener(
 
             extendAvailabilityButton.disabled =
                 false;
+        }
+    }
+);
+
+/*
+ * End the administrator session and return to the
+ * public availability view.
+ */
+signOutButton.addEventListener(
+    'click',
+    async () => {
+        if (pendingChanges.size > 0) {
+            const confirmed =
+                window.confirm(
+                    'You have unsaved availability changes. ' +
+                    'Signing out will discard them. Continue?'
+                );
+
+            if (!confirmed) {
+                return;
+            }
+        }
+
+        signOutButton.disabled = true;
+
+        showAvailabilityStatus(
+            'Signing out...',
+            'info'
+        );
+
+        try {
+            const response =
+                await fetch(
+                    '/api/admin/logout',
+                    {
+                        method: 'POST',
+                        credentials: 'same-origin'
+                    }
+                );
+
+            const result =
+                await response.json();
+
+            if (
+                !response.ok ||
+                !result.logged_out
+            ) {
+                throw new Error(
+                    result.error ||
+                    `Sign out failed: ${response.status}`
+                );
+            }
+
+            /*
+             * Discard any pending editor state only after
+             * the server confirms logout.
+             */
+            pendingChanges.clear();
+            updateConflictState();
+
+            sessionStorage.removeItem(
+                EDITOR_STATE_STORAGE_KEY
+            );
+
+            window.location.assign(
+                '/dev2/'
+            );
+
+        } catch (err) {
+            console.error(
+                'Administrator sign out failed:',
+                err
+            );
+
+            showAvailabilityStatus(
+                'Unable to sign out. Your changes have been preserved.',
+                'error'
+            );
+
+            signOutButton.disabled = false;
         }
     }
 );

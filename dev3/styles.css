@@ -185,6 +185,40 @@ p {
   margin-top: 1.25rem;
 }
 
+/* Administrator session controls */
+.admin-session-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin: 1rem 0;
+}
+
+.admin-session-actions button {
+  min-width: 140px;
+  min-height: 3rem;
+  padding: 0.75rem 1rem;
+  color: #ffffff;
+  background: var(--accent);
+  border: none;
+  border-radius: 0.4rem;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.admin-session-actions button:hover:not(:disabled) {
+  background: var(--accent-dark);
+}
+
+.admin-session-actions button:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.admin-session-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .availability-navigation {
   display: flex;
   justify-content: space-between;
