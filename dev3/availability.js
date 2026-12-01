@@ -887,7 +887,10 @@ function renderAvailability(rows) {
 /*
  * Request the initial availability window from the API.
  */
-async function loadAvailability(anchor) {
+async function loadAvailability(
+    anchor,
+    applyPending = true
+) {
     currentAnchor = anchor;
 
     const params = new URLSearchParams({
@@ -909,9 +912,11 @@ async function loadAvailability(anchor) {
     const rows =
         await response.json();
 
-    applyPendingChanges(
-        rows
-    );
+    if (applyPending) {
+        applyPendingChanges(
+            rows
+        );
+    }
 
     currentRows =
         rows;
@@ -1010,6 +1015,11 @@ extendAvailabilityButton.addEventListener(
         extendAvailabilityButton.disabled =
             true;
 
+        showAvailabilityStatus(
+            'Extending availability...',
+            'info'
+        );
+
         try {
             const response =
                 await fetch(
@@ -1035,6 +1045,7 @@ extendAvailabilityButton.addEventListener(
                 );
 
             if (response.status === 401) {
+                clearAvailabilityStatus();
                 redirectToAuthentication();
 
                 return;
@@ -1059,10 +1070,20 @@ extendAvailabilityButton.addEventListener(
                 currentAnchor
             );
 
+            showAvailabilityStatus(
+                'Availability extended.',
+                'success'
+            );
+
         } catch (err) {
             console.error(
                 'Unable to extend availability:',
                 err
+            );
+
+            showAvailabilityStatus(
+                'Unable to extend availability. Please try again.',
+                'error'
             );
 
             extendAvailabilityButton.disabled =
@@ -1161,19 +1182,43 @@ cancelChangesButton.addEventListener(
             return;
         }
 
-        clearAvailabilityStatus();
-        pendingChanges.clear();
-        updateConflictState();
+        cancelChangesButton.disabled = true;
+        saveChangesButton.disabled = true;
 
         try {
+            /*
+             * Reload authoritative database values without
+             * overlaying the pending local edits.
+             */
             await loadAvailability(
-                currentAnchor
+                currentAnchor,
+                false
             );
+
+            /*
+             * Only discard pending edits after the reload
+             * has completed successfully.
+             */
+            pendingChanges.clear();
+            updateConflictState();
+
+            showAvailabilityStatus(
+                'Availability changes cancelled.',
+                'success'
+            );
+
         } catch (err) {
             console.error(
                 'Unable to restore availability:',
                 err
             );
+
+            showAvailabilityStatus(
+                'Unable to cancel changes. Your proposed changes have been preserved.',
+                'error'
+            );
+
+            updateConflictState();
         }
     }
 );
