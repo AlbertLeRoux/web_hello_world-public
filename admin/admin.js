@@ -20,6 +20,9 @@ const authenticatedContent =
 const authenticatedName =
     document.getElementById('authenticatedName');
 
+const signOutButton =
+    document.getElementById('signOutButton');
+
 function getReturnPath() {
     const params =
         new URLSearchParams(
@@ -318,4 +321,66 @@ authenticationForm.addEventListener(
         }
     }
 );
+
+/*
+ * End the current administrator session.
+ */
+signOutButton.addEventListener(
+    'click',
+    async () => {
+        signOutButton.disabled = true;
+
+        showStatus(
+            'Signing out...'
+        );
+
+        try {
+            const response =
+                await fetch(
+                    '/api/admin/logout',
+                    {
+                        method: 'POST',
+                        credentials: 'same-origin'
+                    }
+                );
+
+            const result =
+                await readJsonResponse(
+                    response
+                );
+
+            if (
+                !response.ok ||
+                !result.logged_out
+            ) {
+                throw new Error(
+                    result.error ||
+                    `Sign out failed: ${response.status}`
+                );
+            }
+
+            showSignedOutState();
+
+            showStatus(
+                'Signed out.',
+                'success'
+            );
+
+        } catch (err) {
+            console.error(
+                'Administrator sign out failed:',
+                err
+            );
+
+            showStatus(
+                'Unable to sign out. Please try again.',
+                'error'
+            );
+
+        } finally {
+            signOutButton.disabled = false;
+        }
+    }
+);
+
 checkExistingSession();
